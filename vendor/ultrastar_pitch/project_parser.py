@@ -43,14 +43,9 @@ class ProjectParser:
         self.singable.clear()
         self.file_buffer.clear()
         self.proj_dir = os.path.dirname(note_file)
-        notes = open(note_file, "r", encoding="utf-8-sig")
+        notes = open(note_file, "r", encoding="utf-8")
         # buffer file for later reuse
-        try:
-            self.file_buffer = notes.read().splitlines(True)
-        except UnicodeDecodeError:
-            # if the file doesn't use utf-8, try ansi
-            notes = open(note_file, "r", encoding="iso-8859-1")
-            self.file_buffer = notes.read().splitlines(True)
+        self.file_buffer = notes.read().splitlines(True)
         for line in self.file_buffer:
             # parse header
             if line.startswith("#") and not self.singable:
