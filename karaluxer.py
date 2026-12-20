@@ -1,4 +1,5 @@
 # Core Karaluxer functionality - CLI interface
+from ultrastar.ultrastar import NoteLine
 import os
 import shutil
 import tempfile
@@ -189,7 +190,8 @@ class KaraLuxer():
                 'If specifying an overlap filter method it must be one of "individual", "style" or "duet".'
             )
 
-        self.ultrastar_song = UltrastarSong(KARALUXER_BPS * 60)
+        self.ultrastar_song = UltrastarSong()
+        self.ultrastar_song.metadata['BPM'] = KARALUXER_BPS * 60
 
     def _load_subtitle_lines(self) -> List[ass.line._Event]:
         """Load, sort and filter the lines from the subtitle file. THis method must be run after a subtitle file has
@@ -363,21 +365,21 @@ class KaraLuxer():
             styles = [style for style in styles if style[0] != selected_style]
 
         # Add metadata tags to the ultrastar file that name the duet sections according to their style.
-        self.ultrastar_song.add_metadata('P1', styles[0][0])
-        self.ultrastar_song.add_metadata('P2', styles[1][0])
+        self.ultrastar_song.metadata['P1'] = styles[0][0]
+        self.ultrastar_song.metadata['P2'] = styles[1][0]
 
         p1_lines = self._get_lines_in_style(styles[0][0], lines)
         p2_lines = self._get_lines_in_style(styles[1][0], lines)
 
         return (p1_lines, p2_lines)
 
-    def _convert_lines(self, lines: List[ass.line._Event], duet_part: str = 'P1') -> None:
+    def _convert_lines(self, lines: List[ass.line._Event], player: str) -> None:
         """Convert the subtitle lines to notes for the ultrastar song.
 
         Args:
             lines (List[ass.line._Event]): The subtitle lines to parse.
-            duet_part (str, optional): The duet part that lines should be assigned to. Defaults to P1. A song will only
-                be mapped as a duet if at least 1 line with duet_part/player "P2" exists.
+            player (str, optional): The duet part that lines should be assigned to. Defaults to P1. A song will only
+                be mapped as a duet if at least 1 line with player "P2" exists.
         """
 
         for line in lines:
@@ -421,19 +423,18 @@ class KaraLuxer():
                 # Currently this is done by simply reducing the duration by one. This could use improvement.
                 tweaked_duration = converted_duration - 1 if converted_duration > 1 else converted_duration
 
-                self.ultrastar_song.add_note(
+                self.ultrastar_song.notes[player].append(NoteLine(
                     ':',
                     int(round(current_beat * self.bpm / KARALUXER_BPM)),
                     int(round(tweaked_duration * self.bpm / KARALUXER_BPM)),
                     DEFAULT_PITCH,
-                    syllable_text,
-                    duet_part
-                )
+                    syllable_text
+                ))
 
                 current_beat += converted_duration
 
             # Write a linebreak at the end of the line.
-            self.ultrastar_song.add_note('-', int(round(current_beat * self.bpm / KARALUXER_BPM)))
+            self.ultrastar_song.notes[player].append(NoteLine('-', int(round(current_beat * self.bpm / KARALUXER_BPM))))
 
     def _fetch_kara_data(self, kara_id: str) -> Dict[str, str]:
         """Fetches relevant data about a map using the Kara api.
@@ -716,14 +717,16 @@ class KaraLuxer():
             kara_id = self.kara_url.split('/')[-1]
             kara_data = self._fetch_kara_data(kara_id)
 
-            self.ultrastar_song.add_metadata('TITLE', kara_data['title'] +  (' (TV)' if self.tv_sized else ''))
-            self.ultrastar_song.add_metadata('ARTIST', kara_data['artists'])
-            self.ultrastar_song.add_metadata('CREATOR', kara_data['authors'])
-            self.ultrastar_song.add_metadata('LANGUAGE', kara_data['language'])
-            self.ultrastar_song.add_metadata('YEAR', kara_data['year'])
+            self.ultrastar_song.metadata['TITLE'] = kara_data['title']
+            if self.tv_sized:
+                self.ultrastar_song.metadata['TITLE'] += ' (TV)'
+            self.ultrastar_song.metadata['ARTIST'] = kara_data['artists']
+            self.ultrastar_song.metadata['CREATOR'] = kara_data['authors']
+            self.ultrastar_song.metadata['LANGUAGE'] = kara_data['language']
+            self.ultrastar_song.metadata['YEAR'] = kara_data['year']
             if kara_data['tags']:
-                self.ultrastar_song.add_metadata('TAGS', kara_data['tags'])
-            self.ultrastar_song.add_metadata('VERSION', '1.1.0')
+                self.ultrastar_song.metadata['TAGS'] = kara_data['tags']
+            self.ultrastar_song.metadata['VERSION'] = '1.1.0'
 
             temporary_folder_obj = tempfile.TemporaryDirectory()
             temporary_folder = Path(temporary_folder_obj.name)
@@ -738,9 +741,7 @@ class KaraLuxer():
             if not self.files['audio']:
                 self._fetch_kara_file(kara_data['media_file'], download_directory)
                 media_path = download_directory.joinpath(kara_data['media_file'])
-                self.ultrastar_song.add_metadata(
-                    'AUDIOURL', 'https://kara.moe/downloads/medias/' + urllib.parse.quote(kara_data['media_file'])
-                )
+                self.ultrastar_song.metadata['AUDIOURL'] = 'https://kara.moe/downloads/medias/' + urllib.parse.quote(kara_data['media_file'])
 
                 # Kara.moe sources only have supported media formats
                 self.files['audio'] = self._extract_audio(media_path, download_directory)
@@ -783,25 +784,25 @@ class KaraLuxer():
         else:
             # Add default meta tags if Kara.moe is not used. These will need to be edited by hand in the produced
             # text file.
-            self.ultrastar_song.add_metadata('TITLE', 'Song Title')
-            self.ultrastar_song.add_metadata('ARTIST', 'Song Artist')
-            self.ultrastar_song.add_metadata('CREATOR', 'Map Creator')
-            self.ultrastar_song.add_metadata('LANGUAGE', 'Map Creator')
+            self.ultrastar_song.metadata['TITLE'] = 'Song Title'
+            self.ultrastar_song.metadata['ARTIST'] = 'Song Artist'
+            self.ultrastar_song.metadata['CREATOR'] = 'Map Creator'
+            self.ultrastar_song.metadata['LANGUAGE'] = 'Map Creator'
 
         # This tag is not recognized or used by any karaoke programs, it is added by Karaluxer to help identify which
         # maps have been produced using this script.
-        self.ultrastar_song.add_metadata('KARALUXER-VERSION', KARALUXER_VERSION)
+        self.ultrastar_song.metadata['KARALUXER-VERSION'] = KARALUXER_VERSION
 
         # Like the KARALUXERVERSION tag, this tag is not recognized by karaoke programs, it is used to identify the
         # original source of the map.
         if self.kara_url:
-            self.ultrastar_song.add_metadata('KARALUXER-KARAID', kara_id)
-            self.ultrastar_song.add_metadata('PROVIDEDBY', 'https://kara.moe')
+            self.ultrastar_song.metadata['KARALUXER-KARAID'] = kara_id
+            self.ultrastar_song.metadata['PROVIDEDBY'] = 'https://kara.moe'
 
-        self.ultrastar_song.add_metadata('GAP', '0')
+        self.ultrastar_song.metadata['GAP'] = '0'
 
         # The BPM of the song needs to be 1/4 of the actual BPS used in mapping. I'm not sure why.
-        self.ultrastar_song.add_metadata('BPM', str(self.bpm))
+        self.ultrastar_song.metadata['BPM'] = str(self.bpm)
 
         subtitle_lines = self._load_subtitle_lines()
 
@@ -842,11 +843,11 @@ class KaraLuxer():
 
         # Duets are mapped before this line.
         if self.overlap_filter_method != 'duet':
-            self._convert_lines(subtitle_lines)
+            self._convert_lines(subtitle_lines, 'P1')
             if self.bpm_multiplier > 1:
-                self.ultrastar_song.adjust_notes(self.bpm_multiplier)
+                self.ultrastar_song.adjust_notes(self.bpm_multiplier, 'P1')
 
-        song_folder_name = self.ultrastar_song.meta_lines['ARTIST'] + ' - ' + self.ultrastar_song.meta_lines['TITLE']
+        song_folder_name = self.ultrastar_song.metadata['ARTIST'] + ' - ' + self.ultrastar_song.metadata['TITLE']
         song_folder_name = re.sub(r'[^\w\-.() ]+', '', song_folder_name)
         song_folder_name = song_folder_name.strip()
 
@@ -856,37 +857,37 @@ class KaraLuxer():
 
         if self.files['audio']:
             cover_name = song_folder_name + self.files['audio'].suffix
-            self.ultrastar_song.add_metadata('AUDIO', cover_name)
+            self.ultrastar_song.metadata['AUDIO'] = cover_name
             shutil.copy(self.files['audio'], song_folder.joinpath(cover_name))
 
         if self.files['background_image']:
             cover_name = song_folder_name + self.files['background_image'].suffix
-            self.ultrastar_song.add_metadata('BACKGROUND', cover_name)
+            self.ultrastar_song.metadata['BACKGROUND'] = cover_name
             shutil.copy(self.files['background_image'], song_folder.joinpath(cover_name))
 
         if self.files['background_video']:
             cover_name = song_folder_name + self.files['background_video'].suffix
-            self.ultrastar_song.add_metadata('VIDEO', cover_name)
+            self.ultrastar_song.metadata['VIDEO'] = cover_name
             shutil.copy(self.files['background_video'], song_folder.joinpath(cover_name))
 
         if self.files['cover']:
             cover_name = song_folder_name + ' [CO]' + self.files['cover'].suffix
-            self.ultrastar_song.add_metadata('COVER', cover_name)
+            self.ultrastar_song.metadata['COVER'] = cover_name
             shutil.copy(self.files['cover'], song_folder.joinpath(cover_name))
 
         if self.files['off_vocal']:
             cover_name = song_folder_name + ' [INSTR]' + self.files['off_vocal'].suffix
-            self.ultrastar_song.add_metadata('INSTRUMENTAL', cover_name)
+            self.ultrastar_song.metadata['INSTRUMENTAL'] = cover_name
             shutil.copy(self.files['off_vocal'], song_folder.joinpath(cover_name))
 
         if self.files['vocals']:
             cover_name = song_folder_name + ' [VOC]' + self.files['vocals'].suffix
-            self.ultrastar_song.add_metadata('VOCALS', cover_name)
+            self.ultrastar_song.metadata['VOCALS'] = cover_name
             shutil.copy(self.files['vocals'], song_folder.joinpath(cover_name))
 
         ultrastar_file = song_folder.joinpath(song_folder_name + '.txt')
         with open(ultrastar_file, 'w', encoding='utf-8') as f:
-            f.write(str(self.ultrastar_song))
+            f.write(str(self.ultrastar_song)) # returns as the ultrastar format
 
         if self.kara_url:
             shutil.rmtree(download_directory)

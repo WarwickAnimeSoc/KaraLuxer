@@ -1,4 +1,5 @@
 from typing import Optional, List, Dict, Iterator
+from collections import defaultdict
 
 import warnings
 
@@ -53,60 +54,135 @@ class NoteLine():
 
 class UltrastarSong():
 
-    def __init__(self, bpm: int) -> None:
-        """Sets up the UltrastarSong instance.
+    # The order which the headers should appear in the end file.
+    HEADER_ORDER = [
+        'VERSION',
+        'TITLE',
+        'ARTIST',
+        'LANGUAGE',
+        'GENRE',
+        'CREATOR',
+        'TAGS',
+        'YEAR',
+        'AUDIO',
+        'MP3',
+        'INSTRUMENTAL',
+        'VOCALS',
+        'BACKGROUND',
+        'COVER',
+        'VIDEO',
+        'BPM',
+        'GAP',
+        'START',
+        'END',
+        'PREVIEWSTART',
+        'VIDEOGAP',
+        'COMMENT',
+        'PROVIDEDBY',
+        'KARALUXER-KARAID',
+        'KARALUXER-VERSION'
+    ]
+
+    def __init__(self) -> None:
+        self.metadata: Dict[str, str] = {}
+        self.notes: Dict[str, List[NoteLine]] = defaultdict(list)
+
+
+    def _clean_note_lines(self, notes: list[NoteLine]) -> list[NoteLine]:
+        """Sorts and cleans the provided note lines:
+
+        1. Sorts the note lines by their start beat
+        2. Removes all the break notes (``-``) from the start (those preceding text notes)
+        3. Removes all the break notes (``-``) from the end (those after the last text note)
 
         Args:
-            bpm (int): The bpm of the song.
+            notes (list[NoteLine]): The ``NoteLine``s to clean.
+
+        Returns:
+            list[NoteLine]: The ``notes``, sorted and cleaned up.
         """
 
-        self.bpm = bpm
+        notes = sorted(notes, key=lambda n: n.start_beat)
 
-        self.meta_lines = {}
+        start_cutoff = 0
+        for note in notes:
+            start_cutoff += 1
+            if note.note_type != '-':
+                break
 
-        self.note_lines: Dict[str, List[NoteLine]] = {'P1': [], 'P2': []}
+        end_cutoff = len(notes)
+        for note in reversed(notes):
+            if note.note_type != '-':
+                break
+            end_cutoff -= 1
 
-    def add_metadata(self, tag: str, value: str) -> None:
-        """Adds a metadata tag to the ultrastar file, will overwrite previous values.
+        return notes[start_cutoff:end_cutoff]
 
-        Metadata lines are written as "#TAG:VALUE" in the ultrastar file.
-
-        Args:
-            tag (str): The tag name.
-            value (str): The tag value.
+    def _sorted_metadata(self) -> Iterator[tuple[str, str]]:
         """
+        Sorts the metadata headers in a specific order and yields the results.
 
-        self.meta_lines[tag] = value
+        Iterates over the key-value pairs from ``metadata`` using a specific 
+        ordering, generally:
 
-    def add_note(
-        self,
-        note_type: str,
-        start_beat: int,
-        duration: Optional[int] = None,
-        pitch: Optional[int] = None,
-        text: Optional[str] = None,
-        player: str = 'P1'
-    ) -> None:
-        """Adds a note to the ultrastar file.
-
-        Note lines are written as "TYPE START DURATION PITCH TEXT" in the ultrastar file. Lines that specify a linebreak
-        are written as "- TIME".
-
-        Args:
-            note_type (str): The type of note. Usually ":" but can be "*", "-", "R" or "F".
-            start_beat (int): The beat on which the note starts.
-            duration (Optional[int], optional): The duration of the note in beats. Defaults to None.
-            pitch (Optional[int], optional): The pitch of the note. Defaults to None.
-            text (Optional[str], optional): The text to display for the note. Defaults to None.
-            player (str, optional): The player to add the note to (used for duets).
+        1. ``VERSION`` header
+        2. Song information, like title, artist, genre, year, etc.
+        3. File headers, like mp3, cover, video, etc.
+        4. Karaoke information, like bpm, gap, etc.
+        5. Karaluxer metadata - ``PROVIDEDBY`` and karaluxer-unique tags
+        6. Unknown headers
         """
-        note = NoteLine(note_type, start_beat, duration, pitch, text)
-        self.note_lines[player].append(note)
+        headers = self.metadata.copy()
+
+        for header in self.HEADER_ORDER:
+            value = headers.pop(header, None)
+            if value is not None:
+                yield header, value
+
+            # workaround for performous
+            elif header == "MP3":
+                assert self.metadata.get("AUDIO", None) is not None, "Audio file missing"
+                yield "MP3", self.metadata["AUDIO"]
+
+        # return the rest of the unrecognised data
+        for header, value in headers.items():
+            yield header, value
+
+
+    def __str__(self) -> str:
+        """Generate the ultrastar file based on the stored data.
+
+        Returns:
+            str: The content of the ultrastar file.
+        """
+        ultrastar_file = ''
+
+        for tag, value in self._sorted_metadata():
+            ultrastar_file += f'#{tag}:{value}\n'
+
+        sorted_notes = defaultdict(list)
+        for player in self.notes:
+            sorted_notes[player] = self._clean_note_lines(self.notes[player])
+
+        for player in sorted_notes:
+
+            # if there are multiple singers, e.g. duet maps
+            # then the player identity must be added before the note list
+            if len(sorted_notes) > 1:
+                ultrastar_file += f"{player}\n"
+            
+            for note in sorted_notes[player]:
+                ultrastar_file += f"{note}\n"
+
+        ultrastar_file += "E\n"
+
+        return ultrastar_file
+
 
     def adjust_notes(
         self,
         bpm_multiplier: int,
-        player: str = 'P1'
+        player: str
     ) -> None:
         """
         Adjusts all the notes so that they are of a length that is a multiple of the BPM multiplier. All notes are also
@@ -125,7 +201,7 @@ class UltrastarSong():
         Returns:
             None
         """
-        notes = self.note_lines[player]
+        notes = self.notes[player]
         for i, note in enumerate(notes):
             if note.note_type != '-':
                 start = i
@@ -175,91 +251,3 @@ class UltrastarSong():
                     notes[idx].start_beat = note.start_beat
                 last_break_idx = []
 
-    def _clean_note_lines(self, note_lines: list[NoteLine]) -> list[NoteLine]:
-        """Sorts and cleans the provided note lines:
-
-        1. Sorts the note lines by their start beat
-        2. Removes all the break notes (``-``) from the start (those preceding text notes)
-        3. Removes all the break notes (``-``) from the end (those after the last text note)
-
-        Args:
-            note_lines (list[NoteLIne]): The ``NoteLine``s to clean.
-
-        Returns:
-            list[NoteLIne]: The ``note_lines``, sorted and cleaned up.
-        """
-        note_lines = sorted(note_lines, key=lambda n: n.start_beat)
-        for start_cutoff, note in enumerate(note_lines):
-            if note.note_type != '-':
-                break
-
-        end_cutoff = 0
-        for note in reversed(note_lines):
-            if note.note_type != '-':
-                break
-            end_cutoff -= 1
-
-        if end_cutoff == 0:
-            end_cutoff = None
-
-        try:
-            return note_lines[start_cutoff:end_cutoff]
-        except NameError:
-            return note_lines
-
-    def sort_metadata(self) -> Iterator[tuple[str, str]]:
-        """Sorts the metadata headers in a spefific order and yields the results.
-
-        Iterates over the key-value pairs from ``meta_lines`` using a specific 
-        ordering, generally:
-
-        1. ``VERSION`` header
-        2. Song information, like title, artist, genre, year, etc.
-        3. File headers, like mp3, cover, video, etc.
-        4. Karaoke information, like bpm, gap, etc.
-        5. Karaluxer metadata - ``PROVIDEDBY`` and karaluxer-unique tags
-        6. Unknown headers
-        """
-        headers = self.meta_lines.copy()
-
-        for header in ['VERSION', 'TITLE', 'ARTIST', 'LANGUAGE', 'GENRE', 'CREATOR', 'TAGS', 'YEAR', 
-                       'AUDIO', 'MP3', 'INSTRUMENTAL', 'VOCALS', 'BACKGROUND', 'COVER', 'VIDEO',
-                       'BPM', 'GAP', 'START', 'END', 'PREVIEWSTART', 'VIDEOGAP', 'COMMENT',
-                       'PROVIDEDBY', 'KARALUXER-KARAID', 'KARALUXER-VERSION']:
-            value = headers.pop(header, None)
-            if value is not None:
-                yield header, value
-
-        for header, value in headers.items():
-            yield header, value
-
-
-    def __str__(self) -> str:
-        """Produces a string representation of the song.
-
-        Returns:
-            str: A string containing the full ultrastar file.
-        """
-        ultrastar_file = ''
-
-        for tag, value in self.sort_metadata():
-            ultrastar_file += '#{0}:{1}\n'.format(tag, value)
-
-        sorted_notes_1 = self._clean_note_lines(self.note_lines['P1'])
-        sorted_notes_2 = self._clean_note_lines(self.note_lines['P2'])
-
-        if sorted_notes_2:
-            # Duet map
-            ultrastar_file += 'P1\n'
-            for note in sorted_notes_1:
-                ultrastar_file += str(note) + '\n'
-            ultrastar_file += 'P2\n'
-            for note in sorted_notes_2:
-                ultrastar_file += str(note) + '\n'
-            ultrastar_file += 'E\n'
-        else:
-            for note in sorted_notes_1:
-                ultrastar_file += str(note) + '\n'
-            ultrastar_file += 'E\n'
-
-        return ultrastar_file
