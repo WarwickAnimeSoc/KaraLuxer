@@ -1,16 +1,15 @@
 # Core Karaluxer functionality - CLI interface
+from typing import Any
 from ultrastar.ultrastar import NoteLine
-import os
 import shutil
 import tempfile
-from typing import Callable, Dict, Optional, List, Tuple
+from typing import Callable, Optional, List, Tuple
 
 from pathlib import Path
 import sys
 import subprocess
 import re
 import warnings
-import json
 import argparse
 import urllib.parse
 
@@ -59,6 +58,145 @@ FFMPEG_NORMALISATION_THRESHOLD = 50
 
 # Version number used to tag and identify Karaluxer produced maps.
 KARALUXER_VERSION = '3.0.0'
+
+
+class KaramoeAPI():
+
+    kara_id: str
+    data: Any
+    download_dir: Path # directory to store downloaded resources
+
+    def __init__(self, kara_url: str, temp_dir: Path):
+        # parameter check
+        if not KaramoeAPI.is_karamoe_url(kara_url):
+            raise ValueError('Invalid kara.moe URL.')
+
+        self.kara_id = kara_url.split('/')[-1]
+        self.download_dir = temp_dir.joinpath(self.kara_id)
+        self.download_dir.mkdir(parents=True, exist_ok=True)
+
+        response = requests.get('https://kara.moe/api/karas/' + self.kara_id)
+        if response.status_code != 200:
+            raise ValueError('Unexpected response from kara.')
+
+        self.data = response.json()
+
+    @staticmethod
+    def is_karamoe_url(url: str) -> bool:
+        kara_regex = r'https:\/\/kara\.moe\/kara\/[\w-]+\/[\w-]+'
+        return re.match(kara_regex, url)
+
+
+    def title(self) -> str:
+        return self.data['titles'][self.data['titles_default_language']]
+
+    def artists(self) -> str:
+        # Prioritizes "singergroups" (band) field when present
+        artist_data = None
+        if self.data['singergroups']:
+            artist_data = self.data['singergroups']
+        else:
+            artist_data = self.data['singers']
+        return ', '.join([singer['name'] for singer in artist_data])
+
+    def authors(self) -> str:
+        # map authors
+        return ', '.join([author['name'] for author in self.data['authors']])
+
+    def language(self) -> str:
+        return self.data['langs'][0]['i18n']['eng']
+
+    def year(self) -> str:
+        return self.data['year']
+
+    def tags(self) -> Optional[str]:
+        anime = []
+        for series in self.data['series']:
+            name = series['name'].replace(',', '')  # Default name
+
+            try:
+                anime.append(series['i18n']['eng'].replace(',', ''))
+
+                # Only add the default name if it is different from the English name
+                if anime[-1] != name:
+                    anime.append(name)
+            except KeyError:
+                anime.append(name)
+
+            if series['aliases']:
+                for alias in series['aliases']:
+                    anime.append(alias.replace(',', ''))
+
+        song_types = []
+        for song_type in self.data['songtypes']:
+            try:
+                song_types.append(song_type['i18n']['eng'])
+            except KeyError:
+                pass
+
+        tags = ', '.join(filter(None, [', '.join(anime), ', '.join(song_types)]))
+        return tags
+
+    def sub_file(self) -> Path:
+        sub_filename = self.data['lyrics_infos'][0]['filename']
+        for info in self.data['lyrics_infos']:
+            if info['default'] is True:
+                sub_filename = info['filename']
+
+        return self._fetch_file(sub_filename)
+
+    def media_file(self) -> Path:
+        media_filename = self.data['mediafile']
+        return self._fetch_file(media_filename)
+
+    def media_file_url(self) -> str:
+        return f'https://kara.moe/downloads/medias/{urllib.parse.quote(self.data['mediafile'])}'
+
+    def off_vocal(self) -> Optional[Path]:
+        duration = self.data['duration']
+        relatives = self.data['siblings'] + self.data['children'] + self.data['parents']
+
+        for relative in relatives:
+            song = KaramoeAPI(f'https://kara.moe/api/karas/{relative}')
+            if song.data['duration'] != duration:
+                continue
+
+            for version in song.data['versions']:
+                if version['i18n']['eng'].lower() == 'off vocal':
+                    print('Off-vocal version found!')
+                    return song.media_file()
+
+    def _fetch_file(self, filename: str) -> Path:
+        """Fetches the specified file from the Kara servers.
+
+        Args:
+            filename (str): The name of the file to fetch.
+
+        Returns:
+            Path: The location of the fetched file.
+        """
+
+        download_path = self.download_dir.joinpath(filename)
+
+        # if downloaded, reuse file
+        if download_path.exists():
+            return download_path
+
+        url = 'https://kara.moe/downloads/'
+        if Path(filename).suffix == '.ass':
+            url = f'https://kara.moe/downloads/lyrics/{urllib.parse.quote(filename)}'
+        else:
+            url = f'https://kara.moe/downloads/medias/{urllib.parse.quote(filename)}'
+
+        print(f'downloading: {url}')
+        response = requests.get(url)
+
+        if response.status_code != 200:
+            raise ValueError('Unexpected response from kara.')
+
+        with open(download_path, 'wb') as f:
+            f.write(response.content)
+            return download_path
 
 
 class KaraLuxer():
@@ -436,122 +574,6 @@ class KaraLuxer():
             # Write a linebreak at the end of the line.
             self.ultrastar_song.notes[player].append(NoteLine('-', int(round(current_beat * self.bpm / KARALUXER_BPM))))
 
-    def _fetch_kara_data(self, kara_id: str) -> Dict[str, str]:
-        """Fetches relevant data about a map using the Kara api.
-
-        Args:
-            kara_id (str): The ID of the kara.
-
-        Returns:
-            Dict[str, str]: Data about the kara that is relevant to the conversion process.
-        """
-
-        response = requests.get('https://kara.moe/api/karas/' + kara_id)
-        if response.status_code != 200:
-            raise ValueError('Unexpected response from kara.')
-
-        data = json.loads(response.content)
-
-        for info in data['lyrics_infos']:
-            if info['default'] is True:
-                sub_file = info['filename']
-                break
-        else:
-            sub_file = data['lyrics_infos'][0]['filename']
-
-        kara_data = {
-            'title': data['titles'][data['titles_default_language']],
-            'sub_file': sub_file,
-            'media_file': data['mediafile'],
-            'language': data['langs'][0]['i18n']['eng'],
-            'year': data['year'],
-        }
-
-        if self.files['off_vocal'] is None:
-            kara_data['off_vocal'] = self._fetch_kara_off_vocal(data)
-
-        # Get song artists. Prioritizes "singergroups" (band) field when present.
-        artist_data = data['singergroups'] if data['singergroups'] else data['singers']
-        kara_data['artists'] = ', '.join([singer['name'] for singer in artist_data])
-
-        # Get map authors
-        kara_data['authors'] = ', '.join([author['name'] for author in data['authors']])
-
-        anime = []
-        for series in data['series']:
-            name = series['name'].replace(',', '')  # Default name
-
-            try:
-                anime.append(series['i18n']['eng'].replace(',', ''))
-
-                # Only add the default name if it is different from the English name
-                if anime[-1] != name:
-                    anime.append(name)
-            except KeyError:
-                anime.append(name)
-
-            if series['aliases']:
-                for alias in series['aliases']:
-                    anime.append(alias.replace(',', ''))
-
-        song_types = []
-        for song_type in data['songtypes']:
-            try:
-                song_types.append(song_type['i18n']['eng'])
-            except KeyError:
-                pass
-
-        tags = ', '.join(filter(None, [', '.join(anime), ', '.join(song_types)]))
-        kara_data['tags'] = tags
-
-        return kara_data
-
-    def _fetch_kara_off_vocal(self, og_data: dict) -> Optional[str]:
-        """Searches through the kara.moe song's relatives for an off-vocal version and returns file name.
-
-        Returns:
-            Optional[str]: The file name of the off-vocal version's media file.
-        """
-        og_duration = og_data['duration']
-        relatives = og_data['siblings'] + og_data['children'] + og_data['parents']
-
-        for relative in relatives:
-            response = requests.get('https://kara.moe/api/karas/' + relative)
-            if response.status_code != 200:
-                continue
-
-            data = json.loads(response.content)
-            if data['duration'] != og_duration:
-                continue
-
-            for version in data['versions']:
-                if version['i18n']['eng'].lower() == 'off vocal':
-                    print('Off-vocal version found!')
-                    return data['mediafile']
-
-    def _fetch_kara_file(self, filename: str, download_directory: Path) -> None:
-        """Fetches a file from the Kara servers and places it in the specified directory.
-
-        Args:
-            filename (str): The name of the file to fetch.
-            download_directory (Path): The directory to save the file to.
-        """
-
-        if download_directory.joinpath(filename).exists():
-            return
-
-        file_path = Path(filename)
-
-        if file_path.suffix == '.ass':
-            response = requests.get('https://kara.moe/downloads/lyrics/' + urllib.parse.quote(filename))
-        else:
-            response = requests.get('https://kara.moe/downloads/medias/' + urllib.parse.quote(filename))
-
-        if response.status_code != 200:
-            raise ValueError('Unexpected response from kara.')
-
-        with open(download_directory.joinpath(filename), 'wb') as f:
-            f.write(response.content)
 
     def _extract_audio(self, media_path: Path, download_directory: Path, error: bool = True) -> Optional[Path]:
         """Extracts an audio file from a media file and normalises if requested.
@@ -714,73 +736,59 @@ class KaraLuxer():
                 self.overlap_filter_method is "duet" or "style".
         """
         if self.kara_url:
-            kara_id = self.kara_url.split('/')[-1]
-            kara_data = self._fetch_kara_data(kara_id)
-
-            self.ultrastar_song.metadata['TITLE'] = kara_data['title']
-            if self.tv_sized:
-                self.ultrastar_song.metadata['TITLE'] += ' (TV)'
-            self.ultrastar_song.metadata['ARTIST'] = kara_data['artists']
-            self.ultrastar_song.metadata['CREATOR'] = kara_data['authors']
-            self.ultrastar_song.metadata['LANGUAGE'] = kara_data['language']
-            self.ultrastar_song.metadata['YEAR'] = kara_data['year']
-            if kara_data['tags']:
-                self.ultrastar_song.metadata['TAGS'] = kara_data['tags']
-            self.ultrastar_song.metadata['VERSION'] = '1.1.0'
-
             temporary_folder_obj = tempfile.TemporaryDirectory()
             temporary_folder = Path(temporary_folder_obj.name)
 
-            download_directory = temporary_folder.joinpath(kara_id)
-            download_directory.mkdir(parents=True, exist_ok=True)
+            kara_song = KaramoeAPI(self.kara_url, temporary_folder)
+            download_directory = kara_song.download_dir
+
+            self.ultrastar_song.metadata['TITLE'] = kara_song.title()
+            if self.tv_sized:
+                self.ultrastar_song.metadata['TITLE'] += ' (TV)'
+            self.ultrastar_song.metadata['ARTIST'] = kara_song.artists()
+            self.ultrastar_song.metadata['CREATOR'] = kara_song.authors()
+            self.ultrastar_song.metadata['LANGUAGE'] = kara_song.language()
+            self.ultrastar_song.metadata['YEAR'] = kara_song.year()
+
+            tags = kara_song.tags()
+            if tags:
+                self.ultrastar_song.metadata['TAGS'] = tags
+            self.ultrastar_song.metadata['VERSION'] = '1.1.0'
 
             if not self.files['subtitles']:
-                self._fetch_kara_file(kara_data['sub_file'], download_directory)
-                self.files['subtitles'] = download_directory.joinpath(kara_data['sub_file'])
+                self.files['subtitles'] = kara_song.sub_file()
 
             if not self.files['audio']:
-                self._fetch_kara_file(kara_data['media_file'], download_directory)
-                media_path = download_directory.joinpath(kara_data['media_file'])
-                self.ultrastar_song.metadata['AUDIOURL'] = 'https://kara.moe/downloads/medias/' + urllib.parse.quote(kara_data['media_file'])
+                media_path = kara_song.media_file()
+                self.ultrastar_song.metadata['AUDIOURL'] = kara_song.media_file_url()
 
                 # Kara.moe sources only have supported media formats
                 self.files['audio'] = self._extract_audio(media_path, download_directory)
 
-            # Fetch the background video if it wasn't already downloaded for the audio. Used when a user specifies an
-            # audio file manually.
             if not self.files['background_video']:
-                media_path = download_directory.joinpath(kara_data['media_file'])
-                if not media_path.exists():
-                    self._fetch_kara_file(kara_data['media_file'], download_directory)
+                media_path = kara_song.media_file()
 
                 if media_path.suffix in ['.mp4', '.mkv', '.webm']:
-                    if not self.files['background_video']:
-                        self.files['background_video'] = media_path
+                    self.files['background_video'] = media_path
 
-            if ((not self.files['off_vocal'] and kara_data['off_vocal'] is not None)
-                    or isinstance(self.files['off_vocal'], str)):
-                if self.files['off_vocal']:  # User-provided kara link
-                    data = self._fetch_kara_data(self.files['off_vocal'].split('/')[-1])
-                    off_vocal = data['media_file']
-                else:
-                    off_vocal = kara_data['off_vocal']
+            off_vocal = None
+            if self.files['off_vocal']:
+                if KaramoeAPI.is_karamoe_url(self.files['off_vocal']):
+                    off_vocal_song = KaramoeAPI(self.files['off_vocal'], download_directory)
+                    off_vocal = off_vocal_song.media_file()
+            if not off_vocal:
+                off_vocal = kara_song.off_vocal()
 
-                self._fetch_kara_file(off_vocal, download_directory)
-                media_path = download_directory.joinpath(off_vocal)
-
-                audio_path = self._extract_audio(media_path, download_directory, False)
+            if off_vocal:
+                audio_path = self._extract_audio(off_vocal, download_directory, False)
                 if audio_path is None:
                     warnings.warn('Could not extract the off-vocal version with FFMPEG')
                 else:
-                    self.files['off_vocal'] = audio_path
-                os.remove(media_path)
+                    self.files['off_vocal'] = off_vocal
 
-            if isinstance(self.files['vocals'], str):
-                data = self._fetch_kara_data(self.files['vocals'].split('/')[-1])
-                self._fetch_kara_file(data['media_file'], download_directory)
-                media_path = download_directory.joinpath(data['media_file'])
-                self.files['vocals'] = media_path
-
+            if self.files['vocals']:
+                vocal_song = KaramoeAPI(self.files['vocals'], download_directory)
+                vocal_song = vocal_song.media_file()
         else:
             # Add default meta tags if Kara.moe is not used. These will need to be edited by hand in the produced
             # text file.
@@ -796,7 +804,7 @@ class KaraLuxer():
         # Like the KARALUXERVERSION tag, this tag is not recognized by karaoke programs, it is used to identify the
         # original source of the map.
         if self.kara_url:
-            self.ultrastar_song.metadata['KARALUXER-KARAID'] = kara_id
+            self.ultrastar_song.metadata['KARALUXER-KARAID'] = kara_song.kara_id
             self.ultrastar_song.metadata['PROVIDEDBY'] = 'https://kara.moe'
 
         self.ultrastar_song.metadata['GAP'] = '0'
