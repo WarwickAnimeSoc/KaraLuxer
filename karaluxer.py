@@ -61,12 +61,22 @@ KARALUXER_VERSION = '3.0.0'
 
 
 class KaramoeAPI():
+    """
+    Provide a API wrapper to lazily fetch resources.
+    """
 
     kara_id: str
     data: Any
     download_dir: Path # directory to store downloaded resources
 
     def __init__(self, kara_url: str, temp_dir: Path):
+        """
+        Wraps the provided kara.moe song map.
+
+        Args:
+            kara_url (str): The url of the kara.moe song map.
+            temp_dir (Path): A temporary directory to place the downloads inside.
+        """
         # parameter check
         if not KaramoeAPI.is_karamoe_url(kara_url):
             raise ValueError('Invalid kara.moe URL.')
@@ -86,7 +96,6 @@ class KaramoeAPI():
         kara_regex = r'https:\/\/kara\.moe\/kara\/[\w-]+\/[\w-]+'
         return re.match(kara_regex, url)
 
-
     def title(self) -> str:
         return self.data['titles'][self.data['titles_default_language']]
 
@@ -100,7 +109,7 @@ class KaramoeAPI():
         return ', '.join([singer['name'] for singer in artist_data])
 
     def authors(self) -> str:
-        # map authors
+        # Get map authors
         return ', '.join([author['name'] for author in self.data['authors']])
 
     def language(self) -> str:
