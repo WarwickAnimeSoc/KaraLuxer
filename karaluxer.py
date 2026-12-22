@@ -327,7 +327,6 @@ class KaraLuxer():
             )
 
         self.ultrastar_song = UltrastarSong()
-        self.ultrastar_song.metadata['BPM'] = self.bpm
 
     def _load_subtitle_lines(self) -> List[ass.line._Event]:
         """Load, sort and filter the lines from the subtitle file. THis method must be run after a subtitle file has
@@ -491,7 +490,7 @@ class KaraLuxer():
         # If there is only one style then a duet can not be produced, instead the song will be mapped as normal.
         if len(styles) == 1:
             warnings.warn(
-                'Duet mode has been used but there is only one style. Song will be mapped as normal;.'
+                'Duet mode has been used but there is only one style. Song will be mapped as normal.'
             )
             return (lines,)
 
@@ -514,8 +513,7 @@ class KaraLuxer():
 
         Args:
             lines (List[ass.line._Event]): The subtitle lines to parse.
-            player (str, optional): The duet part that lines should be assigned to. Defaults to P1. A song will only
-                be mapped as a duet if at least 1 line with player "P2" exists.
+            player (str): Use P1 for single singer, P1/P2 for duets.
         """
 
         # ASS subtitle karaoke format
