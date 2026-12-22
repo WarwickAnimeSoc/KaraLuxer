@@ -10,6 +10,9 @@ venv/
 # Python cache files
 __pycache__/
 
+# uv lockfile
+uv.lock
+
 # Temp folder
 tmp/
 

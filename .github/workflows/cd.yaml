@@ -3,8 +3,8 @@ name: CI/CD
 on: [push, workflow_dispatch]
 
 env:
-  PYTHON_MAJOR_VERSION: '3.13'
-  PYTHON_VERSION: '3.13.5'
+  PYTHON_MAJOR_VERSION: '3.14'
+  PYTHON_VERSION: '3.14.10'
 
 jobs:
   windows-ffmpeg:
