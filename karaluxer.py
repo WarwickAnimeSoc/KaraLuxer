@@ -1,4 +1,6 @@
 # Core Karaluxer functionality - CLI interface
+import math
+from datetime import timedelta
 from typing import Any
 from ultrastar.ultrastar import NoteLine
 import shutil
@@ -35,20 +37,6 @@ else:
 
 # The following is the pitching model
 MODEL_PATH = TOOLS_PATH / 'pitchnet_2020_12_14.onnx'
-
-# Rather than estimate the BPM of each song, KaraLuxer uses a fixed BPM (specified here in Beats Per Second). Subtitle
-# files for karaoke specify timings in centiseconds, therefore to avoid rounding KaraLuxer uses 100 beats per second.
-# Using a fixed BPM, and a high one (6000 BPM) makes manual editing of the files produced by KaraLuxer harder.
-KARALUXER_BPS = 100
-KARALUXER_BPM = 1500
-
-# Regular expression to capture the timing/syllables from a line by stripping out the karaoke tags.
-# Note: Supports multiple tags on a syllable (such as color) but first tries to assume the karaoke tag is the first one.
-SYLLABLE_REGEX = re.compile(
-    r'(\{\\(?:k|kf|ko|K)[0-9.]+(?:\\[0-9A-z&]+)*\}[^{}]+\s*)'
-    r'|({\\(?:k|kf|ko|K)[0-9.]+[^}]*\})'
-    r'|(\{(?:\\[0-9A-z&(), ]+?)*\\(?:k|kf|ko|K)[0-9.]+(?:\\[0-9A-z&]+)*}[^{}]+\s*)'
-)
 
 # THe default pitch to assign to notes.
 DEFAULT_PITCH = 19
@@ -339,7 +327,7 @@ class KaraLuxer():
             )
 
         self.ultrastar_song = UltrastarSong()
-        self.ultrastar_song.metadata['BPM'] = KARALUXER_BPS * 60
+        self.ultrastar_song.metadata['BPM'] = self.bpm
 
     def _load_subtitle_lines(self) -> List[ass.line._Event]:
         """Load, sort and filter the lines from the subtitle file. THis method must be run after a subtitle file has
@@ -530,59 +518,77 @@ class KaraLuxer():
                 be mapped as a duet if at least 1 line with player "P2" exists.
         """
 
+        # ASS subtitle karaoke format
+        OVERRIDE_REGEX = re.compile(r"\{(.*?)\}") # find override blocks
+        TIMING_RESET_REGEX = re.compile(r"\\kt([0-9]+)") # \kt reset time to event time
+        TIMING_REGEX = re.compile(r"\\(k|K|kf|ko)([0-9]+)") # syllable duration
+        SPACE_REGEX = re.compile(r"\\(n|N|h)") # newlines and spaces escape code, replace them
+
         for line in lines:
-            current_beat = round(line.start.total_seconds() * KARALUXER_BPS)
 
-            # Get all syllables and their durations from the line.
-            syllables = []
-            for sound_pair, timing_pair, pair_with_tag_prefix in re.findall(SYLLABLE_REGEX, line.text):
-                if sound_pair:
-                    timing, syllable_text = sound_pair.split('}')
-                    # Timing string might contain additional tags besides just the karaoke timings
-                    # (e.g. {\k23\2c&H3AE2FA&}). They are filtered out here to keep only the first tag (this will cause
-                    # issues if the first tag is not the karaoke timings).
-                    timing = re.sub(r'(?<!{)\\[\0-9A-z&]*', '', timing)
-                elif timing_pair:
-                    timing = timing_pair.split('\\')[1]
-                    syllable_text = None
-                elif pair_with_tag_prefix:
-                    # The case where there is a tag before the karaoke tag
-                    timing, syllable_text = pair_with_tag_prefix.split('}')
-                    timing = re.findall(r'\\(?:k|kf|ko|K)([0-9.]+)', timing)[0]
-                else:
-                    clean_line = re.sub(r'\{(.*?)\}', '', line.text)
-                    warnings.warn('Found something unexpected in line: "{0}"'.format(clean_line))
+            # ASS subtitles are in centiseconds
+            current_centisec = 0
+
+            # (override_start_index, timing in centisec, duration in centisec, override_end_index)
+            timings = []
+
+            # Find all override blocks and extract karaoke timings
+            for override in OVERRIDE_REGEX.finditer(line.text):
+                # Override can contain many tags but we only process karaoke tags
+                # For example: {\k23\c&H3AE2FA&}
+
+                # If block contain \kt, reset to event time + relative time
+                timing_reset = TIMING_RESET_REGEX.search(override.group(1))
+                if timing_reset:
+                    current_centisec = int(timing_reset.group(1))
+
+                # Override contains karaoke duration
+                timing = TIMING_REGEX.search(override.group(1))
+                if timing:
+                    # min to fix non-compliant mappings
+                    duration = min(int(timing.group(2)), int((line.end - line.start - timedelta(milliseconds=current_centisec * 10)) / timedelta(milliseconds=10)))
+                    timings.append((override.start(), current_centisec, duration, override.end()))
+                    current_centisec += duration
+
+            if len(timings) == 0:
+                # Treat the whole line as 1 syllable (not spec compliant, but maps use it)
+                line_duration = (line.end - line.start) / timedelta(milliseconds=10)
+                timings.append((0, 0, line_duration, 0))
+                current_centisec += line_duration
+                
+            # Ending timing simplifies processing
+            timings.append((len(line.text), current_centisec, 0, len(line.text)))
+
+            for i in range(len(timings) - 1):
+                # Lyrics are in between the override timings
+                _, timing, duration, start = timings[i]
+                end, _, _, _ = timings[i + 1]
+
+                # Remove unused override styling
+                syllable_text = OVERRIDE_REGEX.sub("", line.text[start:end])
+                # Replace all spacing with white space
+                syllable_text = SPACE_REGEX.sub(" ", syllable_text)
+
+                # Skip timing for pure spacing
+                if len(syllable_text.strip()) == 0:
                     continue
 
-                timing = re.sub(r'[^0-9.]', '', timing)
-                syllables.append((round(float(timing)), syllable_text))
-
-            for duration, syllable_text in syllables:
-                # Subtitle files will provide the duration of a note in centiseconds, this needs to be converted into
-                # beats for the Ultrastar format.
-                converted_duration = round((duration / 100) * KARALUXER_BPS)
-
-                # Karaoke subtitles can have timings without a corresponding sound, these simply increment the beat.
-                if not syllable_text:
-                    current_beat += converted_duration
-                    continue
-
-                # Notes should be slightly shorter than their original duration, to make it easier to sing.
-                # Currently this is done by simply reducing the duration by one. This could use improvement.
-                tweaked_duration = converted_duration - 1 if converted_duration > 1 else converted_duration
+                # Convert centiseconds into ultrastar beats, which is 4x the #BPM
+                current_beat = int(round((line.start / timedelta(milliseconds=10) + timing) * self.bpm / 6000 * 4))
+                duration_beats = int(math.floor(duration * self.bpm / 6000 * 4))
 
                 self.ultrastar_song.notes[player].append(NoteLine(
                     ':',
-                    int(round(current_beat * self.bpm / KARALUXER_BPM)),
-                    int(round(tweaked_duration * self.bpm / KARALUXER_BPM)),
+                    current_beat,
+                    duration_beats,
                     DEFAULT_PITCH,
                     syllable_text
                 ))
 
-                current_beat += converted_duration
-
             # Write a linebreak at the end of the line.
-            self.ultrastar_song.notes[player].append(NoteLine('-', int(round(current_beat * self.bpm / KARALUXER_BPM))))
+            end_beat = int(round(line.end / timedelta(milliseconds=10) * self.bpm / 6000 * 4))
+            self.ultrastar_song.notes[player].append(NoteLine('-', end_beat))
+
 
 
     def _extract_audio(self, media_path: Path, download_directory: Path, error: bool = True) -> Optional[Path]:
