@@ -308,11 +308,8 @@ class KaraLuxerWindow(QDialog):
 
         self.karaoke_bpm = QLineEdit()
         self.karaoke_bpm.setPlaceholderText('Karaoke BPM. Default is 1500.')
-        self.song_bpm = QLineEdit()
-        self.song_bpm.setPlaceholderText('Song BPM. (optional)')
         optional_args_layout.addWidget(QLabel('BPM:'), 5, 0)
         optional_args_layout.addWidget(self.karaoke_bpm, 5, 1)
-        optional_args_layout.addWidget(self.song_bpm, 5, 2)
 
         self.tv_checkbox = QCheckBox()
         optional_args_layout.addWidget(QLabel('TV Sized:'), 6, 0)
@@ -536,14 +533,6 @@ class KaraLuxerWindow(QDialog):
             self._indicator_bar_stop()
             return
 
-        try:
-            song_bpm = float(self.song_bpm.text()) if self.song_bpm.text() else karaoke_bpm
-        except ValueError:
-            self._display_message(f'The Song BPM must be a number, but "{self.karaoke_bpm.text()}" was provided.',
-                                  self.LVL_ERROR)
-            self._indicator_bar_stop()
-            return
-
         overlap_filter_mode = None
         overlap_filter_mode = "style" if self.style_overlaps_checkbox.isChecked() else overlap_filter_mode
         overlap_filter_mode = "individual" if self.individual_overlaps_checkbox.isChecked() else overlap_filter_mode
@@ -568,7 +557,6 @@ class KaraLuxerWindow(QDialog):
                 tv_sized,
                 generate_pitches,
                 karaoke_bpm,
-                song_bpm,
                 enable_normalisation
             )
         except (ValueError, IOError) as e:

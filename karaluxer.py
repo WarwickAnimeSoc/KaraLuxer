@@ -215,7 +215,6 @@ class KaraLuxer():
         tv_sized: bool = False,
         autopitch: bool = False,
         karaoke_bpm: float = 1500,
-        song_bpm: float = 1500,
         enable_normalisation: bool = True
     ) -> None:
         """Sets up the KaraLuxer instance.
@@ -248,9 +247,6 @@ class KaraLuxer():
             karaoke_bpm (float, optional): The BPM (beats per minute) for the karaoke txt file that will be used instead
                 of the default 1500 BPM. For ultrastar maps, this tends to be approximately 300, even if the true BPM
                 is often much lower.
-            song_bpm (float, optional): The actual BPM of the song/audio. Having the karaoke BPM a 3 or 4 multiple
-                of the Song BPM allows for easier creation of gaps in between notes. Providing this option will allow
-                KaraLuxer to arrange the notes more closely to the correct timing.
             enable_normalisation (bool, optional): If True, the audio will be normalised dueing its extraction from the
                 video file. Regardless of the flag, this happens only if the kara.moe source contains a video file and
                 if its loudness is not already normalised to 0 dB.
@@ -277,13 +273,6 @@ class KaraLuxer():
 
         self.bpm = karaoke_bpm
 
-        self.bpm_multiplier = karaoke_bpm / song_bpm
-        if self.bpm_multiplier % 1 < 1e-5:
-            self.bpm_multiplier = int(self.bpm_multiplier)
-        else:
-            raise ValueError('The Karaoke BPM must be an integer multiple of the Song BPM (provided multiple='
-                             f'{self.bpm_multiplier}). Either provide a valid combination of Karaoke and Song BPM or '
-                             f'do not set the Song BPM.')
         self.enable_normalisation = enable_normalisation
 
         # Parameter checks
@@ -587,8 +576,6 @@ class KaraLuxer():
             end_beat = int(round(line.end / timedelta(milliseconds=10) * self.bpm / 6000 * 4))
             self.ultrastar_song.notes[player].append(NoteLine('-', end_beat))
 
-
-
     def _extract_audio(self, media_path: Path, download_directory: Path, error: bool = True) -> Optional[Path]:
         """Extracts an audio file from a media file and normalises if requested.
 
@@ -856,18 +843,12 @@ class KaraLuxer():
                 else:
                     self._convert_lines(duet_parts[0], 'P1')
                     self._convert_lines(duet_parts[1], 'P2')
-
-                    if self.bpm_multiplier > 1:
-                        for player in ['P1', 'P2']:
-                            self.ultrastar_song.adjust_notes(self.bpm_multiplier, player)
             else:
                 raise ValueError('A valid decision function must be passed to select a style.')
 
         # Duets are mapped before this line.
         if self.overlap_filter_method != 'duet':
             self._convert_lines(subtitle_lines, 'P1')
-            if self.bpm_multiplier > 1:
-                self.ultrastar_song.adjust_notes(self.bpm_multiplier, 'P1')
 
         song_folder_name = self.ultrastar_song.metadata['ARTIST'] + ' - ' + self.ultrastar_song.metadata['TITLE']
         song_folder_name = re.sub(r'[^\w\-.() ]+', '', song_folder_name)
