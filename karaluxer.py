@@ -79,7 +79,7 @@ class KaramoeAPI():
         """
         # parameter check
         if not KaramoeAPI.is_karamoe_url(kara_url):
-            raise ValueError('Invalid kara.moe URL.')
+            raise ValueError(f'Invalid kara.moe URL: {kara_url}')
 
         self.kara_id = kara_url.split('/')[-1]
         self.download_dir = temp_dir.joinpath(self.kara_id)
@@ -94,7 +94,8 @@ class KaramoeAPI():
     @staticmethod
     def is_karamoe_url(url: str) -> bool:
         kara_regex = r'https:\/\/kara\.moe\/kara\/[\w-]+\/[\w-]+'
-        return re.match(kara_regex, url)
+        kara_api_regex = r'https:\/\/kara\.moe\/api/karas\/[\w-]+'
+        return re.match(kara_regex, url) or re.match(kara_api_regex, url)
 
     def title(self) -> str:
         return self.data['titles'][self.data['titles_default_language']]
@@ -166,7 +167,7 @@ class KaramoeAPI():
         relatives = self.data['siblings'] + self.data['children'] + self.data['parents']
 
         for relative in relatives:
-            song = KaramoeAPI(f'https://kara.moe/api/karas/{relative}')
+            song = KaramoeAPI(f'https://kara.moe/api/karas/{relative}', self.download_dir)
             if song.data['duration'] != duration:
                 continue
 
