@@ -106,9 +106,9 @@ class UltrastarSong():
 
         start_cutoff = 0
         for note in notes:
-            start_cutoff += 1
             if note.note_type != '-':
                 break
+            start_cutoff += 1
 
         end_cutoff = len(notes)
         for note in reversed(notes):
