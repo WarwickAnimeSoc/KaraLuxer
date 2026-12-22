@@ -513,6 +513,11 @@ class KaraLuxer():
 
         for line in lines:
 
+            # Skip unknown effect type.
+            if isinstance(line, ass.line.Comment):
+                if line.effect.strip().lower() not in ["fx", "karaoke", "kara", ""]:
+                    continue
+
             # ASS subtitles are in centiseconds
             current_centisec = 0
 
