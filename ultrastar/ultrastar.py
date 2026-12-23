@@ -166,10 +166,8 @@ class UltrastarSong():
 
         for player in sorted_notes:
 
-            # if there are multiple singers, e.g. duet maps
-            # then the player identity must be added before the note list
-            if len(sorted_notes) > 1:
-                ultrastar_file += f"{player}\n"
+            # optional for single player, required for duets
+            ultrastar_file += f"{player}\n"
             
             for note in sorted_notes[player]:
                 ultrastar_file += f"{note}\n"
