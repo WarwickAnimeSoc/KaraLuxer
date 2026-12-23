@@ -339,10 +339,14 @@ class KaraLuxer():
         comments = [event for event in subtitle_data.events if isinstance(event, ass.line.Comment)]
         dialogue = [event for event in subtitle_data.events if isinstance(event, ass.line.Dialogue)]
 
+        # Skip unknown effect types
+        comments = list(filter(lambda x: x.effect.strip().lower() in ['fx', 'karaoke', 'kara', ''], comments))
+
         if not comments or self.force_dialogue_lines:
             relevant_lines = dialogue
         else:
             relevant_lines = comments
+
 
         # Lines in the subtitle file are parsed in order of appearance, but this may differ from the order they occur
         # in.
@@ -436,11 +440,6 @@ class KaraLuxer():
         SPACE_REGEX = re.compile(r"\\(n|N|h)") # newlines and spaces escape code, replace them
 
         for line in lines:
-
-            # Skip unknown effect type.
-            if isinstance(line, ass.line.Comment):
-                if line.effect.strip().lower() not in ["fx", "karaoke", "kara", ""]:
-                    continue
 
             # ASS subtitles are in centiseconds
             current_centisec = 0
