@@ -1,4 +1,5 @@
 # Core Karaluxer functionality - CLI interface
+from typing import Dict
 import math
 from datetime import timedelta
 from typing import Any
@@ -379,42 +380,6 @@ class KaraLuxer():
 
         return list(filter(lambda l: l.style == style, lines))
 
-    def _filter_overlapping_lines_style(
-        self,
-        lines: List[ass.line._Event],
-        style_selection_function: Callable[[List[Tuple[str, int]]], str]
-    ) -> List[ass.line._Event]:
-        """Filters lines by removing any lines that are not in a selected style. Uses a user provided function to
-        discard styles until there is only one remaining.
-
-        Does not guarantee that there are no overlaps remaining within the selected style.
-
-        Args:
-            lines (List[ass.line._Event]): The list of lines to filter.
-            style_selection_function (Callable[[List[Tuple[str, int]]], str]): The function that will be used to discard
-                styles. It should return the name of the style to discard.
-
-        Returns:
-            List[ass.line._Event]: The filtered list of lines that match the selected style.
-        """
-
-        styles = self._get_styles_in_lines(lines)
-
-        # If there is only one style then no filtering needs to be done. There may still be overlaps within an
-        # individual style but these will be ignored.
-        if len(styles) == 1:
-            warnings.warn(
-                'Style mode has been used for overlap filtering, but there is only one style. Overlaps will be ignored.'
-            )
-            return lines
-
-        # Prompt user to discard styles until there is only one.
-        while (len(styles) > 1):
-            selected_style = style_selection_function(styles)
-            styles = [style for style in styles if style[0] != selected_style]
-
-        return self._get_lines_in_style(styles[0][0], lines)
-
     def _filter_overlapping_lines_individual(
         self,
         lines: List[ass.line._Event],
@@ -455,47 +420,6 @@ class KaraLuxer():
                     break
 
         return lines
-
-    def _separate_duet_parts(
-        self,
-        lines: List[ass.line._Event],
-        style_selection_function: Callable[[List[Tuple[str, int]]], str]
-    ) -> Tuple[List[ass.line._Event], ...]:
-        """Separates lines into two duet parts based on their style. Uses a user provided function to
-        discard styles until there is only two remaining.
-
-        Args:
-            lines (List[ass.line._Event]): The lines to separate.
-            style_selection_function (Callable[[List[Tuple[str, int]]], str]): The function that will be used to discard
-            styles. It should return the name of the style to discard.
-
-        Returns:
-            Tuple[List[ass.line._Event], ...]: The parts of the duet. Tuple will have a length of 1 if the subtitles did
-                not contain more than one style, otherwise it will have a length of 2.
-        """
-
-        styles = self._get_styles_in_lines(lines)
-
-        # If there is only one style then a duet can not be produced, instead the song will be mapped as normal.
-        if len(styles) == 1:
-            warnings.warn(
-                'Duet mode has been used but there is only one style. Song will be mapped as normal.'
-            )
-            return (lines,)
-
-        # Prompt user to discard styles until there is only two.
-        while (len(styles) > 2):
-            selected_style = style_selection_function(styles)
-            styles = [style for style in styles if style[0] != selected_style]
-
-        # Add metadata tags to the ultrastar file that name the duet sections according to their style.
-        self.ultrastar_song.metadata['P1'] = styles[0][0]
-        self.ultrastar_song.metadata['P2'] = styles[1][0]
-
-        p1_lines = self._get_lines_in_style(styles[0][0], lines)
-        p2_lines = self._get_lines_in_style(styles[1][0], lines)
-
-        return (p1_lines, p2_lines)
 
     def _convert_lines(self, lines: List[ass.line._Event], player: str) -> None:
         """Convert the subtitle lines to notes for the ultrastar song.
@@ -728,8 +652,8 @@ class KaraLuxer():
 
     def run(
         self,
+        player_allocation_function: Callable[[List[Tuple[str, int]]], Dict[str, List[str]]],
         overlap_decision_function: Optional[Callable[[List[ass.line._Event]], ass.line._Event]] = None,
-        style_select_function: Optional[Callable[[List[Tuple[str, int]]], str]] = None
     ) -> None:
         """Runs this Karaluxer instance to produce the ultrastar song.
 
@@ -818,42 +742,32 @@ class KaraLuxer():
         # The BPM of the song needs to be 1/4 of the actual BPS used in mapping. I'm not sure why.
         self.ultrastar_song.metadata['BPM'] = str(self.bpm)
 
-        subtitle_lines = self._load_subtitle_lines()
+        subtitles = self._load_subtitle_lines()
+        ass_styles = self._get_styles_in_lines(subtitles)
 
-        # Overlaps in the subtitles are handled in one of four ways:
-        #   If self.overlap_filter_method is None, overlaps will be ignored and left in the ultrastar file.
-        #   If self.overlap_filter_method is "style", users will be prompted to styles to discard until only one style
-        #       remains, any lines not in that style will be discarded.
-        #   If self.overlap_filter_method is "individual", users will discard overlapping lines by selecting lines
-        #       individually whenever there is a set of overlaps.
-        #   If self.overlap_filter_method is "duet", users will be asked to discard any styles in the subtitle file
-        #       until there is exactly 2 styles left, these will then be mapped individually to produce the duet parts.
-        if self.overlap_filter_method == 'style':
-            if style_select_function:
-                subtitle_lines = self._filter_overlapping_lines_style(subtitle_lines, style_select_function)
-            else:
-                raise ValueError('A valid decision function must be passed to select a style.')
-        elif self.overlap_filter_method == 'individual':
-            if overlap_decision_function:
-                subtitle_lines = self._filter_overlapping_lines_individual(subtitle_lines, overlap_decision_function)
-            else:
-                raise ValueError('A valid decision function must be passed to filter overlapping lines.')
-        elif self.overlap_filter_method == 'duet':
-            if style_select_function:
-                duet_parts = self._separate_duet_parts(subtitle_lines, style_select_function)
-                # duet_parts may only contain one part. This happens if duet mode is selected but the subtitle file does
-                # not have multiple styles to split into duet parts. If this happens the song will be mapped as normal.
-                if len(duet_parts) == 1:
-                    self.overlap_filter_method = None  # Set to prevent the program attempting to map as a duet.
-                else:
-                    self._convert_lines(duet_parts[0], 'P1')
-                    self._convert_lines(duet_parts[1], 'P2')
-            else:
-                raise ValueError('A valid decision function must be passed to select a style.')
+        # If there is only one style then a duet can not be produced, instead the song will be mapped as normal.
+        if len(ass_styles) <= 1:
+            player_styles = {'P1': list(map(lambda x: x[0], ass_styles))}
+        else:
+            player_styles = player_allocation_function(ass_styles)
 
-        # Duets are mapped before this line.
-        if self.overlap_filter_method != 'duet':
-            self._convert_lines(subtitle_lines, 'P1')
+        for player, styles in player_styles.items():
+            # Metadata for duets. Name duet sections using the first style name.
+            # TODO: better player name.
+            self.ultrastar_song.metadata[player] = styles[0]
+
+            # Maps without style are non-compliant, but idk.
+            if len(styles) == 0:
+                player_subtitles = subtitles
+            else:
+                player_subtitles = list(filter(lambda l: l.style in styles, subtitles))
+                
+            # If None, then accept all overlaps.
+            if self.overlap_filter_method == "individual":
+                player_subtitles = self._filter_overlapping_lines_individual(player_subtitles, overlap_decision_function)
+
+            self._convert_lines(player_subtitles, player)
+
 
         song_folder_name = self.ultrastar_song.metadata['ARTIST'] + ' - ' + self.ultrastar_song.metadata['TITLE']
         song_folder_name = re.sub(r'[^\w\-.() ]+', '', song_folder_name)
@@ -995,25 +909,46 @@ def main() -> None:
                 print('Please specify an integer in the correct range.')
                 continue
 
-    def cli_style_selection_function(styles: List[Tuple[str, int]]) -> str:
-        for i in range(0, len(styles)):
-            print('{0}.) {1} ({2} lines in this style)'.format(i, styles[i][0], styles[i][1]))
+    def cli_player_allocation_function(styles: List[Tuple[str, int]]) -> Dict[str, List[str]]:
+        player_styles = {}
 
-        print('Select a style to DISCARD. All lines in this style will be discarded.')
-        while True:
-            try:
-                selection = int(input(':>'))
-            except ValueError:
-                print('Please specify a valid integer.')
-                continue
+        for player in range(1, 10):
+            while True:
+                for i, style in enumerate(styles):
+                    print(f"{i}.) {style[0]} ({style[1]} lines in this style)")
 
-            if 0 <= selection < len(styles):
-                return styles[selection][0]
-            else:
-                print('Please specify an integer in the correct range.')
-                continue
+                print(f'Select all styles to be SUNG by player P{player}.')
+                print('Use comma delimited number list, or empty to finish. (e.g. 0,2)')
 
-    karaluxer_instance.run(cli_overlap_decision_function, cli_style_selection_function)
+                try:
+                    user_in = input(':> ')
+                    selections = [int(selection.strip()) for selection in user_in.split(",")]
+                except ValueError:
+                    print('Please specify a valid list of integers, 1 integer, or empty')
+                    continue
+
+                # P1 must exist or else there is no song to sing
+                if len(selections) == 0:
+                    if len(player_styles) == 0:
+                        print('Player P1 must exist and sing at least 1 style.')
+                        continue
+                    return player_styles
+
+                player_styles[f'P{player}'] = []
+
+                for selection in selections:
+                    if selection < 0 or selection >= len(styles):
+                        print('Please specify an integer in the correct range.')
+                        continue
+
+                    player_styles[f'P{player}'].append(style[0])
+
+                break
+
+        return player_styles
+
+
+    karaluxer_instance.run(cli_player_allocation_function, cli_overlap_decision_function)
 
 
 if __name__ == '__main__':

@@ -1,5 +1,8 @@
 # GUI for KaraLuxer
 
+import threading
+from collections import defaultdict
+from typing import Dict
 from typing import List, Tuple
 
 import re
@@ -17,9 +20,6 @@ from karaluxer import KaraLuxer
 class KaraLuxerThread(QtCore.QThread):
     """Custom Thread for running a KaraLuxer instance. Will raise any exceptions produced by Karaluxer."""
 
-    discard_line_signal = QtCore.Signal(object)
-    discard_style_signal = QtCore.Signal(str)
-
     def __init__(
         self,
         parent: QtCore.QObject,
@@ -34,22 +34,12 @@ class KaraLuxerThread(QtCore.QThread):
 
         self.karaluxer_instance = karaluxer_instance
 
-        self.discard_line_signal.connect(self._on_line_discard)
-        self.discard_style_signal.connect(self._on_style_discard)
+        self.discarded_line_event = threading.Event()
+        self.selected_styles_event = threading.Event()
 
-        self.selected_line = None
-        self.selected_style = None
+        self.discarded_line_idx = None
+        self.selected_styles = None
         self.raised_exception = None
-
-    def _on_line_discard(self, discarded_line: ass.line._Event) -> None:
-        """Slot used to set the selected line from the GUI thread."""
-
-        self.selected_line = discarded_line
-
-    def _on_style_discard(self, discarded_style: str) -> None:
-        """Slot used to set the selected style from the GUI thread."""
-
-        self.selected_style = discarded_style
 
     def _overlap_decision(self, overlapping_lines: List[ass.line._Event]) -> ass.line._Event:
         """Generates a popup window to select between overlapping lines.
@@ -63,40 +53,34 @@ class KaraLuxerThread(QtCore.QThread):
 
         self.parent().overlap_window_signal.emit(overlapping_lines)
 
-        while (not self.selected_line):
-            pass
+        self.discarded_line_event.wait()
+        self.discarded_line_event.clear()
 
-        discard_line = self.selected_line
-        self.selected_line = None
+        return overlapping_lines[self.discarded_line_idx]
 
-        return discard_line
-
-    def _style_selection(self, styles: List[Tuple[str, int]]) -> str:
-        """Generates a popup window to select between overlapping lines.
+    def _style_selection(self, styles: List[Tuple[str, int]]) -> Dict[str, List[str]]:
+        """Generates a popup window to map styles to players.
 
         Args:
             styles (List[Tuple[str, int]]): A set of styles, each style tuple contains its name and how many lines are
             in style.
 
         Returns:
-            str: The style to discard.
+            Dict[str, List[str]]: A dict of players and the corresponding styles they should sing.
         """
 
         self.parent().style_window_signal.emit(styles)
 
-        while (not self.selected_style):
-            pass
+        self.selected_styles_event.wait()
+        self.selected_styles_event.clear()
 
-        discard_style = self.selected_style
-        self.selected_style = None
-
-        return discard_style
+        return self.selected_styles
 
     def run(self) -> None:
         """Executes the KaraLuxer instance."""
 
         try:
-            self.karaluxer_instance.run(self._overlap_decision, self._style_selection)
+            self.karaluxer_instance.run(self._style_selection, self._overlap_decision)
         except (ValueError, IOError) as e:
             self.raised_exception = e
 
@@ -148,7 +132,7 @@ class OverlapSelectionWindow(QDialog):
             line_index (int): The index of the line to discard.
         """
 
-        self.selected_line = line_index
+        self.discarded_line_idx = line_index
         self.close()
 
 
@@ -165,8 +149,11 @@ class StyleSelectionWindow(QDialog):
 
         super().__init__()
 
+        self.styles = styles
+        self.selected_styles: Dict[str, list[str]] = defaultdict(list)
+
         # Window settings and flags
-        self.setWindowTitle('Choose a style to discard')
+        self.setWindowTitle('Choose styles for players')
         self.setGeometry(20, 20, 600, 200)
         self.setWindowFlag(QtCore.Qt.WindowCloseButtonHint, False)
 
@@ -175,28 +162,64 @@ class StyleSelectionWindow(QDialog):
         self.setLayout(window_layout)
 
         # Information
-        window_layout.addWidget(QLabel('Select a style to DISCARD. All lines in this style will be discarded.'))
+        window_layout.addWidget(QLabel('Multiple styles have been detected.'))
+        window_layout.addWidget(QLabel('Select the styles each player have to SING. (Player with no styles are removed)'))
 
-        # Style selection buttons
-        for style in styles:
-            button_string = 'Style = "{0}" | {1} lines in this style.'.format(
-                style[0],
-                style[1]
-            )
-            style_button = QPushButton(button_string)
-            style_button.clicked.connect(lambda _, style_name=style[0]: self._style_select_callback(style_name))
-            window_layout.addWidget(style_button)
+        # Style selection menu
+        self.player_style_checkboxes: Dict[str, List[QCheckBox]] = {}
 
-    def _style_select_callback(self, style_name: str) -> None:
-        """Callback function used by the buttons to set the style to discard and close the window.
+        for player in ['P1', 'P2']:
+            self.player_style_checkboxes[player] = []
 
-        The selected style can then be retrieved from the `selected_style` attribute.
+            player_group = QGroupBox(player)
+            player_layout = QGridLayout()
+            player_layout.setColumnStretch(0, 1)
+            player_layout.setColumnStretch(1, 2)
+            player_layout.setColumnStretch(2, 3)
 
-        Args:
-            style_name (str): The name of the style to discard.
+            for i, style in enumerate(styles):
+                style_checkbox = QCheckBox()
+                self.player_style_checkboxes[player].append(style_checkbox)
+
+                if player == "P1" and style[0].lower() == "default":
+                    style_checkbox.setChecked(True)
+
+                if player == "P2" and style[0].lower() == "alternative":
+                    style_checkbox.setChecked(True)
+
+                player_layout.addWidget(style_checkbox, i, 0)
+                player_layout.addWidget(QLabel(style[0]), i, 1)
+                player_layout.addWidget(QLabel(f'{style[1]} lines in this style.'), i, 2)
+
+            player_group.setLayout(player_layout)
+            window_layout.addWidget(player_group)
+
+        # Confirm button
+        confirm_button = QPushButton("Confirm")
+        confirm_button.clicked.connect(lambda _: self._style_select_callback())
+        window_layout.addWidget(confirm_button)
+
+    def _style_select_callback(self) -> None:
+        """Callback used by confirm button to select styles and close the window.
+
+        The selected styles can then be retrieved from the `selected_styles` attribute.
         """
 
-        self.selected_style = style_name
+        for player, checkboxes in self.player_style_checkboxes.items():
+            for i, checkbox in enumerate(checkboxes):
+                if checkbox.isChecked():
+                    self.selected_styles[player].append(self.styles[i][0])
+
+        # P1 must be set
+        if len(self.selected_styles['P1']) == 0:
+            raise Exception('P1 must have an associated style')
+
+        # This must happen if we intend to support more than P2
+        max_player_i = int(max(self.selected_styles)[1:])
+        for player_i in range(1, max_player_i):
+            if len(self.selected_styles[f'P{player_i}']) == 0:
+                raise Exception(f'All players before P{max_player_i} must have a style selected if P{max_player_i} is in use.')
+
         self.close()
 
 
@@ -218,8 +241,26 @@ class KaraLuxerWindow(QDialog):
 
         # Thread for running KaraLuxer.
         self.karaluxer_thread = None
-        self.overlap_window_signal.connect(self._overlap_decision)
-        self.style_window_signal.connect(self._style_decision)
+
+        # Launch selection window on GUI thread
+        def _overlap_decision(overlapping_lines: List[ass.line._Event]) -> None:
+            selection_window = OverlapSelectionWindow(overlapping_lines)
+            selection_window.exec()
+
+            self.karaluxer_thread.discarded_line_idx = selection_window.discarded_line_idx
+            self.karaluxer_thread.discarded_line_event.set()
+
+        self.overlap_window_signal.connect(_overlap_decision)
+
+        # Launch selection window on GUI thread
+        def _style_decision(styles: List[Tuple[str, int]]) -> None:
+            selection_window = StyleSelectionWindow(styles)
+            selection_window.exec()
+
+            self.karaluxer_thread.selected_styles = selection_window.selected_styles
+            self.karaluxer_thread.selected_styles_event.set()
+
+        self.style_window_signal.connect(_style_decision)
 
         # Window settings and flags
         self.setWindowTitle('KaraLuxer')
@@ -343,20 +384,6 @@ class KaraLuxerWindow(QDialog):
         overlap_handling_layout.addWidget(
             QLabel('Filter overlapping lines individually'), 1, 2)
 
-        self.style_overlaps_checkbox = QCheckBox()
-        overlap_handling_button_group.addButton(self.style_overlaps_checkbox)
-        overlap_handling_layout.addWidget(QLabel('Filter by Style:'), 2, 0)
-        overlap_handling_layout.addWidget(self.style_overlaps_checkbox, 2, 1)
-        overlap_handling_layout.addWidget(
-            QLabel('Filter overlapping lines by their style'), 2, 2)
-
-        self.duet_overlaps_checkbox = QCheckBox()
-        overlap_handling_button_group.addButton(self.duet_overlaps_checkbox)
-        overlap_handling_layout.addWidget(QLabel('Map as Duet:'), 3, 0)
-        overlap_handling_layout.addWidget(self.duet_overlaps_checkbox, 3, 1)
-        overlap_handling_layout.addWidget(
-            QLabel('Map the song as a Duet'), 3, 2)
-
         overlap_handling_group.setLayout(overlap_handling_layout)
 
         # Advanced arguments group
@@ -459,31 +486,6 @@ class KaraLuxerWindow(QDialog):
         message_window.setText(message)
         message_window.exec()
 
-    def _overlap_decision(self, overlapping_lines: List[ass.line._Event]) -> None:
-        """Slot which generates a popup window to select between overlapping lines.
-
-        Args:
-            overlapping_lines (List[ass.line._Event]): A set of overlapping lines.
-        """
-
-        selection_window = OverlapSelectionWindow(overlapping_lines)
-        selection_window.exec()
-
-        self.karaluxer_thread.discard_line_signal.emit(overlapping_lines[selection_window.selected_line])
-
-    def _style_decision(self, styles: List[Tuple[str, int]]) -> None:
-        """Slot which generates a popup window to select between styles.
-
-        Args:
-            overlapping_lines (List[Tuple[str, int]]): A set of styles. Each style tuple stores its name and how many
-                lines correspond to that style.
-        """
-
-        selection_window = StyleSelectionWindow(styles)
-        selection_window.exec()
-
-        self.karaluxer_thread.discard_style_signal.emit(selection_window.selected_style)
-
     def _on_karaluxer_terminate(self) -> None:
         """Called when the KaraLuxer thread terminates."""
 
@@ -534,9 +536,8 @@ class KaraLuxerWindow(QDialog):
             return
 
         overlap_filter_mode = None
-        overlap_filter_mode = "style" if self.style_overlaps_checkbox.isChecked() else overlap_filter_mode
-        overlap_filter_mode = "individual" if self.individual_overlaps_checkbox.isChecked() else overlap_filter_mode
-        overlap_filter_mode = "duet" if self.duet_overlaps_checkbox.isChecked() else overlap_filter_mode
+        if self.individual_overlaps_checkbox.isChecked():
+            overlap_filter_mode = "individual"
 
         force_dialogue = self.force_dialogue_checkbox.isChecked()
         generate_pitches = self.autopitch_checkbox.isChecked()
