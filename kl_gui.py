@@ -229,6 +229,12 @@ class KaraLuxerWindow(QDialog):
     overlap_window_signal = QtCore.Signal(object)
     style_window_signal = QtCore.Signal(object)
 
+    FILE_FILTERS = {
+        'audio': 'Audio files (*.mp3 *.opus *.ogg *.wav *.flac *.aac)',
+        'video': 'Video files (*.mp4 *.mov *.mkv *.webm)',
+        'image': 'Image files (*.jpg *.jpeg *.png *.avif)'
+    }
+
     def __init__(self) -> None:
         """Constructor for the KaraLuxer window."""
 
@@ -296,7 +302,7 @@ class KaraLuxerWindow(QDialog):
         essential_args_layout.addWidget(QLabel('Cover Image:'), 0, 0)
         essential_args_layout.addWidget(self.cover_input, 0, 1)
         cover_button = QPushButton('Browse')
-        cover_button.clicked.connect(lambda: self._get_file_path(self.cover_input, "Image files (*.jpg *.jpeg *.png)"))
+        cover_button.clicked.connect(lambda: self._get_file_path(self.cover_input, KaraLuxerWindow.FILE_FILTERS['image']))
         essential_args_layout.addWidget(cover_button, 0, 2)
 
         essential_args_group.setLayout(essential_args_layout)
@@ -312,7 +318,7 @@ class KaraLuxerWindow(QDialog):
         optional_args_layout.addWidget(QLabel('Background Image:'), 0, 0)
         optional_args_layout.addWidget(self.bg_input, 0, 1)
         bg_button = QPushButton('Browse')
-        bg_button.clicked.connect(lambda: self._get_file_path(self.bg_input, "Image files (*.jpg *.jpeg *.png)"))
+        bg_button.clicked.connect(lambda: self._get_file_path(self.bg_input, KaraLuxerWindow.FILE_FILTERS['image']))
         optional_args_layout.addWidget(bg_button, 0, 2)
 
         self.bgv_input = QLineEdit()
@@ -320,7 +326,7 @@ class KaraLuxerWindow(QDialog):
         optional_args_layout.addWidget(QLabel('Background Video:'), 1, 0)
         optional_args_layout.addWidget(self.bgv_input, 1, 1)
         bgv_button = QPushButton('Browse')
-        bgv_button.clicked.connect(lambda: self._get_file_path(self.bgv_input, "Video files (*.mp4)"))
+        bgv_button.clicked.connect(lambda: self._get_file_path(self.bgv_input, KaraLuxerWindow.FILE_FILTERS['video']))
         optional_args_layout.addWidget(bgv_button, 1, 2)
 
         self.audio_input = QLineEdit()
@@ -328,13 +334,13 @@ class KaraLuxerWindow(QDialog):
         optional_args_layout.addWidget(QLabel('Audio:'), 2, 0)
         optional_args_layout.addWidget(self.audio_input, 2, 1)
         audio_button = QPushButton('Browse')
-        audio_button.clicked.connect(lambda: self._get_file_path(self.audio_input, "Audio files (*.mp3)"))
+        audio_button.clicked.connect(lambda: self._get_file_path(self.audio_input, KaraLuxerWindow.FILE_FILTERS['audio'] + ';;' + KaraLuxerWindow.FILE_FILTERS['video']))
         optional_args_layout.addWidget(audio_button, 2, 2)
 
         self.instr_input = QLineEdit()
         self.instr_input.setPlaceholderText('Path or kara.moe URL - overrides kara.moe instrumental.')
         instr_button = QPushButton('Browse')
-        instr_button.clicked.connect(lambda: self._get_file_path(self.instr_input, "Audio files (*.mp3)"))
+        instr_button.clicked.connect(lambda: self._get_file_path(self.instr_input, KaraLuxerWindow.FILE_FILTERS['audio'] + ';;' + KaraLuxerWindow.FILE_FILTERS['video']))
         optional_args_layout.addWidget(QLabel('Instrumental:'), 3, 0)
         optional_args_layout.addWidget(self.instr_input, 3, 1)
         optional_args_layout.addWidget(instr_button, 3, 2)
@@ -342,7 +348,7 @@ class KaraLuxerWindow(QDialog):
         self.vocals_input = QLineEdit()
         self.vocals_input.setPlaceholderText('Path or kara.moe URL.')
         vocals_button = QPushButton('Browse')
-        vocals_button.clicked.connect(lambda: self._get_file_path(self.vocals_input, "Audio files (*.mp3)"))
+        vocals_button.clicked.connect(lambda: self._get_file_path(self.vocals_input, KaraLuxerWindow.FILE_FILTERS['audio'] + ';;' + KaraLuxerWindow.FILE_FILTERS['video']))
         optional_args_layout.addWidget(QLabel('Vocals:'), 4, 0)
         optional_args_layout.addWidget(self.vocals_input, 4, 1)
         optional_args_layout.addWidget(vocals_button, 4, 2)
