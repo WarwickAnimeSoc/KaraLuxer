@@ -505,6 +505,31 @@ class KaraLuxer():
             end_beat = int(round(line.end / timedelta(milliseconds=10) * self.bpm / 6000 * 4))
             self.ultrastar_song.notes[player].append(NoteLine('-', end_beat))
 
+    def _mute_video(self, media_path: Path, download_directory: Path) -> Path:
+        """
+        Mute the video by deleting its audio. Not required but saves storage.
+
+        Args:
+            media_path (Path): The path to the media file from which to extract audio.
+            download_directory (Path): The work directory.
+
+        Returns:
+            Path: The media file to use, may be muted or original.
+        """
+        output_path = download_directory.joinpath(media_path.name)
+
+        # Location conflict, would not happen for user provided files.
+        if output_path == media_path:
+            new_media_path = download_directory.joinpath(media_path.stem + ".orig" + media_path.suffix)
+            shutil.move(media_path, new_media_path)
+            media_path = new_media_path
+
+        ret_val = subprocess.run([FFMPEG_PATH, '-i', str(media_path), '-an', '-c:v', 'copy', str(output_path)])
+        if ret_val.returncode:
+            # error happened, but not important
+            return media_path
+        return output_path
+
     def _extract_audio(self, media_path: Path, download_directory: Path, error: bool = True) -> Optional[Path]:
         """Extracts an audio file from a media file and normalises if requested.
 
@@ -700,6 +725,8 @@ class KaraLuxer():
 
                 if media_path.suffix in ['.mp4', '.mkv', '.webm']:
                     self.files['background_video'] = media_path
+
+            self.files['background_video'] = self._mute_video(self.files['background_video'], download_directory)
 
             off_vocal = None
             if self.files['off_vocal']:

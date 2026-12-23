@@ -134,8 +134,8 @@ jobs:
             --enable-libmp3lame \
             --enable-libopus \
             --enable-libvorbis \
-            --enable-decoder=mp3,opus,vorbis,aac \
-            --enable-demuxer=mp3,matroska,mp4,mov \
+            --enable-decoder=mp3,opus,vorbis,aac,flac \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac \
             --enable-muxer=adts,ogg,mp3,null,wav \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
@@ -299,8 +299,8 @@ jobs:
             --enable-libmp3lame \
             --enable-libopus \
             --enable-libvorbis \
-            --enable-decoder=mp3,opus,vorbis,aac \
-            --enable-demuxer=mp3,matroska,mp4,mov \
+            --enable-decoder=mp3,opus,vorbis,aac,flac \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac \
             --enable-muxer=adts,ogg,mp3,null,wav \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
@@ -384,8 +384,8 @@ jobs:
             --enable-libmp3lame \
             --enable-libopus \
             --enable-libvorbis \
-            --enable-decoder=mp3,opus,vorbis,aac \
-            --enable-demuxer=mp3,matroska,mp4,mov \
+            --enable-decoder=mp3,opus,vorbis,aac,flac \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac \
             --enable-muxer=adts,ogg,mp3,null,wav \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
