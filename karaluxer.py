@@ -865,14 +865,9 @@ def main() -> None:
     argument_parser.add_argument('-tv', '--tv_sized', action='store_true', help='Mark this song as TV sized.')
     argument_parser.add_argument('-ap', '--autopitch',
                                  action='store_true', help='Pitch the song using ultrastar_pitch.')
-    argument_parser.add_argument('--karaoke-bpm', type=float, default=1500.,
+    argument_parser.add_argument('-bpm', '--karaoke-bpm', type=float, default=1500.,
                                  help='The Karaoke BPM, i.e. the BPM that will be used in the karaoke txt file. '
                                       'If not provided, 1500 will be used as default.')
-    argument_parser.add_argument('--song-bpm', type=float, default=0,
-                                 help='The true Song BPM, i.e. the BPM of the song. This should be different from the '
-                                      'Karaoke BPM; Karaoke BPM has to be an integer multiple of the Song BPM. '
-                                      'If provided, this is used to calculate the multiple which is used to remove '
-                                      'overlaps and otherwise clean up the timings to make mapping easier.')
     argument_parser.add_argument('-en', '--disable-normalisation', action='store_false',
                                  help='If provided, disables audio normalisation that occurs when the kara.moe source '
                                       'contains a video file whose loudness is not normalised to 0 dB.')
@@ -882,9 +877,6 @@ def main() -> None:
                        help='Ignore overlapping lines (default).')
     group.add_argument('-fi', '--filter-individually', action='store_true',
                        help='Filter overlapping lines individually.')
-    group.add_argument('-fs', '--filter-by-style', action='store_true',
-                       help='Filter overlapping lines by their style.')
-    group.add_argument('-md', '--map-duet', action='store_true', help='Map the song as a duet.')
 
     argument_parser.set_defaults(ignore_overlaps=True, force_dialogue=False, tv_sized=False, autopitch=False)
 
@@ -892,10 +884,6 @@ def main() -> None:
 
     if arguments.filter_individually:
         overlap_filter_method = 'individual'
-    elif arguments.filter_by_style:
-        overlap_filter_method = 'style'
-    elif arguments.map_duet:
-        overlap_filter_method = 'duet'
     else:
         overlap_filter_method = None
 
@@ -913,7 +901,6 @@ def main() -> None:
         arguments.tv_sized,
         arguments.autopitch,
         arguments.karaoke_bpm,
-        arguments.song_bpm if arguments.song_bpm != 0 else arguments.karaoke_bpm,
         arguments.disable_normalisation
     )
 
