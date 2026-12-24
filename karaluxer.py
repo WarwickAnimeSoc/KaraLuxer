@@ -46,7 +46,7 @@ DEFAULT_PITCH = 19
 FFMPEG_NORMALISATION_THRESHOLD = 50
 
 # Version number used to tag and identify Karaluxer produced maps.
-KARALUXER_VERSION = '3.0.0'
+KARALUXER_VERSION = '6.0.0'
 
 
 class KaramoeAPI():
