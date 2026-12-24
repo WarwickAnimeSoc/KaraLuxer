@@ -135,8 +135,8 @@ jobs:
             --enable-libopus \
             --enable-libvorbis \
             --enable-decoder=mp3,opus,vorbis,aac,flac \
-            --enable-demuxer=mp3,matroska,mp4,mov,flac \
-            --enable-muxer=adts,ogg,mp3,null,wav \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac,aac,ogg \
+            --enable-muxer=adts,ogg,mp3,null,wav,matroska,mp4,mov \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
 
@@ -300,8 +300,8 @@ jobs:
             --enable-libopus \
             --enable-libvorbis \
             --enable-decoder=mp3,opus,vorbis,aac,flac \
-            --enable-demuxer=mp3,matroska,mp4,mov,flac \
-            --enable-muxer=adts,ogg,mp3,null,wav \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac,aac,ogg \
+            --enable-muxer=adts,ogg,mp3,null,wav,matroska,mp4,mov \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
       
@@ -385,8 +385,8 @@ jobs:
             --enable-libopus \
             --enable-libvorbis \
             --enable-decoder=mp3,opus,vorbis,aac,flac \
-            --enable-demuxer=mp3,matroska,mp4,mov,flac \
-            --enable-muxer=adts,ogg,mp3,null,wav \
+            --enable-demuxer=mp3,matroska,mp4,mov,flac,aac,ogg \
+            --enable-muxer=adts,ogg,mp3,null,wav,matroska,mp4,mov \
             --enable-encoder=aac,libmp3lame,libopus,libvorbis,pcm_s16le \
             --enable-filter=volume,aresample,pan,volumedetect
       
