@@ -230,9 +230,9 @@ class KaraLuxerWindow(QDialog):
     style_window_signal = QtCore.Signal(object)
 
     FILE_FILTERS = {
-        'audio': 'Audio files (*.mp3 *.opus *.ogg *.wav *.flac *.aac)',
-        'video': 'Video files (*.mp4 *.mov *.mkv *.webm)',
-        'image': 'Image files (*.jpg *.jpeg *.png *.avif)'
+        'audio': 'Audio files (*.mp3 *.ogg *.opus *.aac *.flac *.wav',
+        'video': 'Video files (*.mov *.mp4 *.mkv *.webm)',
+        'image': 'Image files (*.png *.jpeg *.jpg *.webp *.svg)'
     }
 
     def __init__(self) -> None:
